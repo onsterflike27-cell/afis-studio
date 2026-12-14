@@ -125,6 +125,10 @@ export interface EditorState {
 
   // — arka plan —
   setBackground: (patch: Partial<Background>, opts?: { history?: boolean }) => void;
+
+  // — hata ayıklama —
+  debugMode: 'guvenli' | 'yol';
+  setDebugMode: (m: 'guvenli' | 'yol') => void;
 }
 
 export const useEditor = create<EditorState>((set, get) => ({
@@ -134,6 +138,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   canvasView: { width: 0, height: 0, fit: 1, offsetX: 0, offsetY: 0 },
   liveStroke: null,
   colorPickMode: false,
+  debugMode: 'guvenli',
   past: [],
   future: [],
 
@@ -178,6 +183,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   setBrush: (patch) => set((s) => ({ brush: { ...s.brush, ...patch } })),
   setCanvasView: (view) => set({ canvasView: view }),
   setColorPickMode: (on) => set({ colorPickMode: on }),
+  setDebugMode: (m) => set({ debugMode: m }),
 
   selectLayer: (id) =>
     set((s) => ({ doc: { ...s.doc, selectedLayerId: id } })),

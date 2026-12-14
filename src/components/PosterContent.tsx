@@ -6,6 +6,7 @@
 import React, { useMemo } from 'react';
 import {
   Blur,
+  Circle,
   Group,
   Image,
   LinearGradient,
@@ -21,9 +22,12 @@ import {
 } from '@shopify/react-native-skia';
 
 import { getFont, usePosterFonts } from '../fonts';
+import { logStep } from '../core/crashLog';
 import { effectsToColorMatrix, isIdentityEffects } from '../core/effects';
 import { base64ToSkImage } from '../core/pixels';
 import { strokeToSkPath } from '../core/renderPaths';
+import { pressureToWidth } from '../core/strokes';
+import { useEditor } from '../state/store';
 import type {
   DrawLayer,
   ImageLayer,
@@ -59,6 +63,76 @@ function getBase64Image(b64: string): SkImage | null {
   return base64ImageCache.get(b64) ?? null;
 }
 
+// ——— Güvenli (yolsuz) darbe çizimi: Path nesnesi üretmez ———
+
+interface StrokeCircle {
+  x: number;
+  y: number;
+  r: number;
+}
+
+const strokeCircleCache = new Map<string, StrokeCircle[]>();
+
+function strokeToCircles(stroke: Stroke, cache = true): StrokeCircle[] {
+  if (cache) {
+    const cached = strokeCircleCache.get(stroke.id);
+    if (cached) return cached;
+  }
+  const clean = stroke.points.filter(
+    (p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.p),
+  );
+  const out: StrokeCircle[] = [];
+  if (clean.length > 0) {
+    // Performans için yoğun noktaları seyrelt (daireler örtüştüğü için görsel kayıp yok)
+    const step = Math.max(1, Math.floor(clean.length / 240));
+    for (let i = 0; i < clean.length; i += step) {
+      const p = clean[i];
+      const r = pressureToWidth(p.p, stroke.size) / 2;
+      out.push({ x: p.x, y: p.y, r: Math.max(0.35, Math.min(Number.isFinite(r) ? r : 0.35, 10000)) });
+    }
+    const last = clean[clean.length - 1];
+    const lastR = pressureToWidth(last.p, stroke.size) / 2;
+    out.push({ x: last.x, y: last.y, r: Math.max(0.35, Math.min(Number.isFinite(lastR) ? lastR : 0.35, 10000)) });
+  }
+  if (cache) strokeCircleCache.set(stroke.id, out);
+  return out;
+}
+
+/** Tek darbe — mod'a göre daireler veya yol ile çizer */
+function StrokeView({ stroke, live }: { stroke: Stroke; live: boolean }) {
+  const mode = useEditor((s) => s.debugMode);
+
+  if (mode === 'yol') {
+    logStep(`render:yol-${live ? 'canli' : 'tamam'}`);
+    return (
+      <Path
+        path={live ? strokeToSkPath(stroke) : getStrokePath(stroke)}
+        color={stroke.color}
+        opacity={stroke.opacity}
+        blendMode={stroke.erase ? 'clear' : 'srcOver'}
+        style="fill"
+      />
+    );
+  }
+
+  const circles = live ? strokeToCircles(stroke, false) : strokeToCircles(stroke);
+  return (
+    <>
+      {circles.map((c, i) => (
+        <Circle
+          key={i}
+          cx={c.x}
+          cy={c.y}
+          r={c.r}
+          color={stroke.color}
+          opacity={stroke.opacity}
+          blendMode={stroke.erase ? 'clear' : 'srcOver'}
+        />
+      ))}
+    </>
+  );
+}
+
 /** Efektleri Skia paint'ine uygular */
 function buildEffectPaint(effects: ImageLayer['effects']): SkPaint | null {
   if (isIdentityEffects(effects)) return null;
@@ -74,14 +148,7 @@ function DrawLayerView({ layer }: { layer: DrawLayer }) {
   return (
     <Group layer opacity={layer.opacity}>
       {layer.strokes.map((stroke) => (
-        <Path
-          key={stroke.id}
-          path={getStrokePath(stroke)}
-          color={stroke.color}
-          opacity={stroke.opacity}
-          blendMode={stroke.erase ? 'clear' : 'srcOver'}
-          style="fill"
-        />
+        <StrokeView key={stroke.id} stroke={stroke} live={false} />
       ))}
     </Group>
   );
@@ -394,13 +461,7 @@ export function PosterContent({ doc, liveStroke }: PosterContentProps) {
       ))}
       {liveStroke && (
         <Group layer>
-          <Path
-            path={getStrokePath(liveStroke, false)}
-            color={liveStroke.color}
-            opacity={liveStroke.opacity}
-            blendMode={liveStroke.erase ? 'clear' : 'srcOver'}
-            style="fill"
-          />
+          <StrokeView stroke={liveStroke} live />
         </Group>
       )}
     </Group>

@@ -2,8 +2,9 @@
  * Ana ekran — poster boyutu seçimi ve yeni proje oluşturma.
  */
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   Image,
   ScrollView,
   StyleSheet,
@@ -13,12 +14,34 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
+import { clearPreviousLog, getPreviousLog, logStep } from '../core/crashLog';
 import { CANVAS_PRESETS, useEditor } from '../state/store';
 import { colors, fontSizes, radii, spacing } from '../theme';
 
 export function HomeScreen({ onOpenEditor }: { onOpenEditor: () => void }) {
   const newDoc = useEditor((s) => s.newDoc);
   const addImageLayer = useEditor((s) => s.addImageLayer);
+  const debugMode = useEditor((s) => s.debugMode);
+  const setDebugMode = useEditor((s) => s.setDebugMode);
+  const [prevLog, setPrevLog] = useState<string | null>(null);
+
+  useEffect(() => {
+    logStep('home:render');
+    // Önceki oturumun izleri (dosya okuması asenkron tamamlanmış olur)
+    const t = setTimeout(() => setPrevLog(getPreviousLog()), 350);
+    return () => clearTimeout(t);
+  }, []);
+
+  const cycleMode = () => {
+    const next = debugMode === 'guvenli' ? 'yol' : 'guvenli';
+    setDebugMode(next);
+    Alert.alert(
+      'Geliştirici Modu',
+      next === 'guvenli'
+        ? 'Güvenli render (daire tabanlı) açık.'
+        : 'Yol tabanlı render (PathBuilder) açık.',
+    );
+  };
 
   const start = (width: number, height: number) => {
     newDoc(width, height);
@@ -46,11 +69,31 @@ export function HomeScreen({ onOpenEditor }: { onOpenEditor: () => void }) {
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <View style={styles.hero}>
         <Image source={require('../../assets/icon.png')} style={styles.logo} />
-        <Text style={styles.appName}>Afiş Stüdyosu</Text>
+        <TouchableOpacity onLongPress={cycleMode} delayLongPress={700}>
+          <Text style={styles.appName}>Afiş Stüdyosu</Text>
+        </TouchableOpacity>
         <Text style={styles.tagline}>
           Stylus ile çizin, tipografiyi tasarlayın, efektlerle tamamlayın.
         </Text>
       </View>
+
+      {prevLog && (
+        <View style={styles.logCard}>
+          <Text style={styles.logTitle}>🔍 Son oturumun izleri</Text>
+          <Text style={styles.logText} numberOfLines={14}>
+            {prevLog}
+          </Text>
+          <TouchableOpacity
+            style={styles.logClear}
+            onPress={() => {
+              clearPreviousLog();
+              setPrevLog(null);
+            }}
+          >
+            <Text style={styles.logClearText}>Temizle</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       <Text style={styles.sectionTitle}>Yeni Afiş Boyutu</Text>
       <View style={styles.grid}>
@@ -194,5 +237,35 @@ const styles = StyleSheet.create({
   featureText: {
     color: colors.textDim,
     fontSize: fontSizes.md,
+  },
+  logCard: {
+    backgroundColor: '#2A1520',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: '#FF6B6B55',
+    padding: spacing.lg,
+    marginTop: spacing.lg,
+    gap: spacing.sm,
+  },
+  logTitle: {
+    color: '#FF8A8A',
+    fontSize: fontSizes.md,
+    fontWeight: '700',
+  },
+  logText: {
+    color: colors.text,
+    fontSize: fontSizes.xs,
+  },
+  logClear: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radii.md,
+    backgroundColor: '#FF6B6B22',
+  },
+  logClearText: {
+    color: '#FF8A8A',
+    fontSize: fontSizes.xs,
+    fontWeight: '700',
   },
 });

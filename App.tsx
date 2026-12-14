@@ -10,8 +10,8 @@
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { logStep } from './src/core/crashLog';
 import { EditorScreen } from './src/screens/EditorScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { colors, fontSizes, spacing } from './src/theme';
@@ -127,9 +127,10 @@ class ErrorBoundary extends React.Component<
 
 export default function App() {
   const [screen, setScreen] = React.useState<'home' | 'editor'>('home');
+  logStep('app:render');
 
   return (
-    <GestureHandlerRootView style={styles.root}>
+    <View style={styles.root}>
       <ErrorBoundary>
         <View style={styles.root}>
           {screen === 'home' ? (
@@ -140,7 +141,7 @@ export default function App() {
           <StatusBar style="light" />
         </View>
       </ErrorBoundary>
-    </GestureHandlerRootView>
+    </View>
   );
 }
 
