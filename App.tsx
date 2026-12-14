@@ -2,18 +2,21 @@
  * Afiş Stüdyosu — uygulama girişi.
  * Yakalanmamış JS hataları uygulamayı kapatmaz; ekranda hata kartı
  * gösterilir (kullanıcı ekran görüntüsü alıp gönderebilir).
+ *
+ * GÜVENLİK KURALI: Bu dosyada modül düzeyinde (import anında) hiçbir
+ * riskli çağrı yapılmaz — açılış çökmelerini kalıcı olarak önler.
  */
 
 import { StatusBar } from 'expo-status-bar';
-import React, { useState } from 'react';
-import { ErrorUtils, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { EditorScreen } from './src/screens/EditorScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { colors, fontSizes, spacing } from './src/theme';
 
-// ——— Global hata yakalama ———
+// ——— Global hata yakalama (tamamen güvenli) ———
 
 interface CaughtError {
   message: string;
@@ -24,28 +27,53 @@ type ErrorListener = (e: CaughtError) => void;
 const errorListeners = new Set<ErrorListener>();
 
 function reportError(error: unknown) {
-  const caught: CaughtError = {
-    message: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-    stack: error instanceof Error ? error.stack : undefined,
-  };
-  console.warn('[yakalanan hata]', caught.message, caught.stack ?? '');
-  for (const l of errorListeners) l(caught);
+  try {
+    const caught: CaughtError = {
+      message: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+    };
+    console.warn('[yakalanan hata]', caught.message, caught.stack ?? '');
+    for (const l of errorListeners) {
+      try {
+        l(caught);
+      } catch {
+        // dinleyici hatası yoksayılır
+      }
+    }
+  } catch {
+    // raporlama asla çökmez
+  }
 }
 
-// RN global hata zinciri (release'te uygulamayı kapatmak yerine raporla)
-const previousHandler = ErrorUtils.getGlobalHandler();
-ErrorUtils.setGlobalHandler((error, isFatal) => {
-  reportError(error);
-  if (!isFatal && typeof previousHandler === 'function') {
-    // fatal olmayanlarda önceki zinciri çağırma — sessizce yutuyoruz
+/** RN'in global hata zincirini takar; her adım try/catch içindedir. */
+function installGlobalErrorHandlers() {
+  try {
+    const g = globalThis as unknown as {
+      ErrorUtils?: {
+        getGlobalHandler?: () => ((e: unknown, isFatal?: boolean) => void) | undefined;
+        setGlobalHandler?: (h: (e: unknown, isFatal?: boolean) => void) => void;
+      };
+    };
+    const eu = g.ErrorUtils;
+    if (eu && typeof eu.setGlobalHandler === 'function') {
+      eu.setGlobalHandler((error: unknown) => {
+        reportError(error);
+      });
+    }
+  } catch {
+    // sessiz
   }
-});
+  try {
+    const g = globalThis as unknown as {
+      onunhandledrejection?: (e: { reason?: unknown }) => void;
+    };
+    g.onunhandledrejection = (e) => reportError(e?.reason ?? 'Bilinmeyen promise reddi');
+  } catch {
+    // sessiz
+  }
+}
 
-// Promise reddi (async hatalar) — destekleyen motorlarda yakalanır
-const globalScope = globalThis as unknown as {
-  onunhandledrejection?: (e: { reason?: unknown }) => void;
-};
-globalScope.onunhandledrejection = (e) => reportError(e?.reason ?? 'Bilinmeyen promise reddi');
+installGlobalErrorHandlers();
 
 // ——— Sınıf tabanlı hata sınırı ———
 
@@ -98,7 +126,7 @@ class ErrorBoundary extends React.Component<
 // ——— Uygulama ———
 
 export default function App() {
-  const [screen, setScreen] = useState<'home' | 'editor'>('home');
+  const [screen, setScreen] = React.useState<'home' | 'editor'>('home');
 
   return (
     <GestureHandlerRootView style={styles.root}>
