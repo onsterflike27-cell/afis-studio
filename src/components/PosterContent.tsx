@@ -37,7 +37,12 @@ import type {
 // ——— Görsel önbellekleri (darbeler ve işlenmiş görseller değişmezdir) ———
 
 const strokePathCache = new Map<string, ReturnType<typeof strokeToSkPath>>();
-function getStrokePath(stroke: Stroke) {
+/**
+ * Darbe yolunu döndürür. `cache` yalnızca tamamlanmış (değişmez) darbeler
+ * için true yapılmalı — canlı darbe her karede yeniden hesaplanır.
+ */
+function getStrokePath(stroke: Stroke, cache = true): ReturnType<typeof strokeToSkPath> {
+  if (!cache) return strokeToSkPath(stroke);
   let p = strokePathCache.get(stroke.id);
   if (!p) {
     p = strokeToSkPath(stroke);
@@ -388,13 +393,15 @@ export function PosterContent({ doc, liveStroke }: PosterContentProps) {
         <LayerView key={layer.id} layer={layer} fontsReady={fontsReady} />
       ))}
       {liveStroke && (
-        <Path
-          path={getStrokePath(liveStroke)}
-          color={liveStroke.color}
-          opacity={liveStroke.opacity}
-          blendMode={liveStroke.erase ? 'clear' : 'srcOver'}
-          style="fill"
-        />
+        <Group layer>
+          <Path
+            path={getStrokePath(liveStroke, false)}
+            color={liveStroke.color}
+            opacity={liveStroke.opacity}
+            blendMode={liveStroke.erase ? 'clear' : 'srcOver'}
+            style="fill"
+          />
+        </Group>
       )}
     </Group>
   );

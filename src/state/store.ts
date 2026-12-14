@@ -378,9 +378,13 @@ export const useEditor = create<EditorState>((set, get) => ({
 
 /** Doküman koordinatına çevir */
 export function toDocPoint(view: CanvasView, x: number, y: number): { x: number; y: number } {
+  // Geçersiz görünüm ölçüleri sonsuz/NaN koordinat üretmesin
+  const fit = Number.isFinite(view.fit) && view.fit !== 0 ? view.fit : 1;
+  const ox = Number.isFinite(view.offsetX) ? view.offsetX : 0;
+  const oy = Number.isFinite(view.offsetY) ? view.offsetY : 0;
   return {
-    x: (x - view.offsetX) / view.fit,
-    y: (y - view.offsetY) / view.fit,
+    x: (x - ox) / fit,
+    y: (y - oy) / fit,
   };
 }
 

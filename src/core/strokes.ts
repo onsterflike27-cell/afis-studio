@@ -21,8 +21,9 @@ const MIN_HALF = 0.35;
 
 /** Basınç eğrisi: yumuşak başlangıç, geniş orta */
 export function pressureToWidth(pressure: number, baseSize: number): number {
-  const p = Math.max(0, Math.min(1, pressure));
-  return baseSize * (0.35 + 0.65 * Math.sqrt(p));
+  const p = Number.isFinite(pressure) ? Math.max(0, Math.min(1, pressure)) : 0.5;
+  const base = Number.isFinite(baseSize) && baseSize > 0 ? baseSize : 1;
+  return base * (0.35 + 0.65 * Math.sqrt(p));
 }
 
 /**
@@ -30,13 +31,18 @@ export function pressureToWidth(pressure: number, baseSize: number): number {
  * Hızlı hareketlerde nokta seyrekleşir; yuvarlak uçlar birleşim boşluklarını kapatır.
  */
 export function buildRibbon(points: StrokePoint[], baseSize: number): RibbonGeometry {
-  const n = points.length;
+  // Geçersiz noktaları ve boyutu el (native çökmelerini önler)
+  const clean = points.filter(
+    (p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.p),
+  );
+  const size = Number.isFinite(baseSize) && baseSize > 0 ? baseSize : 1;
+  const n = clean.length;
   if (n === 0) return { polygon: [], caps: [] };
   if (n === 1) {
-    const r = Math.max(MIN_HALF, pressureToWidth(points[0].p, baseSize) / 2);
+    const r = Math.max(MIN_HALF, pressureToWidth(clean[0].p, size) / 2);
     return {
       polygon: [],
-      caps: [{ x: points[0].x, y: points[0].y, r }],
+      caps: [{ x: clean[0].x, y: clean[0].y, r: Number.isFinite(r) ? r : MIN_HALF }],
     };
   }
 
@@ -45,8 +51,8 @@ export function buildRibbon(points: StrokePoint[], baseSize: number): RibbonGeom
   const caps: RibbonGeometry['caps'] = [];
 
   for (let i = 0; i < n; i++) {
-    const prev = points[Math.max(0, i - 1)];
-    const next = points[Math.min(n - 1, i + 1)];
+    const prev = clean[Math.max(0, i - 1)];
+    const next = clean[Math.min(n - 1, i + 1)];
     let dx = next.x - prev.x;
     let dy = next.y - prev.y;
     const len = Math.hypot(dx, dy);
@@ -57,13 +63,13 @@ export function buildRibbon(points: StrokePoint[], baseSize: number): RibbonGeom
       dx /= len;
       dy /= len;
     }
-    const half = Math.max(MIN_HALF, pressureToWidth(points[i].p, baseSize) / 2);
+    const half = Math.max(MIN_HALF, pressureToWidth(clean[i].p, size) / 2);
     // normal vektör
     const nx = -dy * half;
     const ny = dx * half;
-    left.push({ x: points[i].x + nx, y: points[i].y + ny });
-    right.push({ x: points[i].x - nx, y: points[i].y - ny });
-    caps.push({ x: points[i].x, y: points[i].y, r: half });
+    left.push({ x: clean[i].x + nx, y: clean[i].y + ny });
+    right.push({ x: clean[i].x - nx, y: clean[i].y - ny });
+    caps.push({ x: clean[i].x, y: clean[i].y, r: half });
   }
 
   return { polygon: [...left, ...right.reverse()], caps };

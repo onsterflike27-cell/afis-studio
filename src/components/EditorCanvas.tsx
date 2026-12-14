@@ -2,6 +2,11 @@
  * Editör tuvali — Skia sahnesi + jest işleme (çizim, seçme, dönüştürme).
  * Stylus kalemler basıncı `force` alanıyla gelir; basıncı olmayan
  * girişlerde hız tabanlı simülasyon kullanılır.
+ *
+ * Jest mimarisi: tek bir Pan jesti araç durumuna göre çizim ya da
+ * taşıma başlatır (ayrı pan jestleri yarışa girip birbirini eziyordu).
+ * Bütün jest geri çağrıları try/catch ile sarılıdır: bir JS hatası
+ * uygulamayı kapatmaz, uyarı olarak loglanır.
  */
 
 import React, { useCallback, useMemo, useRef } from 'react';
@@ -12,7 +17,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { PressureSimulator, strokeBounds, smoothPoints } from '../core/strokes';
 import { toDocPoint, useEditor } from '../state/store';
 import { nextId } from '../state/store';
-import type { Layer, Stroke, StrokePoint, TextLayer } from '../types';
+import type { Layer, Stroke, TextLayer } from '../types';
 import { PosterContent } from './PosterContent';
 
 // ——— Hedef testi ———
@@ -73,18 +78,13 @@ function hitTest(layers: Layer[], x: number, y: number): string | null {
 
 export function EditorCanvas() {
   const doc = useEditor((s) => s.doc);
-  const tool = useEditor((s) => s.tool);
-  const brush = useEditor((s) => s.brush);
   const canvasView = useEditor((s) => s.canvasView);
   const liveStroke = useEditor((s) => s.liveStroke);
-  const colorPickMode = useEditor((s) => s.colorPickMode);
   const setCanvasView = useEditor((s) => s.setCanvasView);
   const setLiveStroke = useEditor((s) => s.setLiveStroke);
   const commitStroke = useEditor((s) => s.commitStroke);
-  const selectLayer = useEditor((s) => s.selectLayer);
   const updateTransform = useEditor((s) => s.updateTransform);
   const pushHistory = useEditor((s) => s.pushHistory);
-  const setBackground = useEditor((s) => s.setBackground);
 
   const pressureSim = useRef(new PressureSimulator()).current;
   const draftStroke = useRef<Stroke | null>(null);
@@ -123,95 +123,98 @@ export function EditorCanvas() {
     [doc.width, doc.height, setCanvasView],
   );
 
-  // ——— Çizim jesti ———
-  const drawGesture = useMemo(() => {
-    const isDrawing = () => {
-      const t = useEditor.getState().tool;
-      return t === 'draw' || t === 'erase';
-    };
-    return Gesture.Pan()
-      .enabled(true)
-      .minDistance(0)
-      .maxPointers(1)
-      .onBegin((e) => {
-        if (!isDrawing()) return;
-        const view = useEditor.getState().canvasView;
-        const { x, y } = toDocPoint(view, e.x, e.y);
-        pressureSim.reset();
-        const p = pressureSim.sample(x, y, (e as { force?: number }).force);
-        draftStroke.current = {
-          id: nextId('stroke'),
-          points: [p],
-          color: useEditor.getState().brush.color,
-          size: useEditor.getState().brush.size,
-          opacity: useEditor.getState().brush.opacity,
-          erase: useEditor.getState().tool === 'erase',
-        };
-        setLiveStroke({ ...draftStroke.current });
-      })
-      .onUpdate((e) => {
-        const draft = draftStroke.current;
-        if (!draft) return;
-        const view = useEditor.getState().canvasView;
-        const { x, y } = toDocPoint(view, e.x, e.y);
-        const last = draft.points[draft.points.length - 1];
-        // Çok yakın noktaları atla (dokunmatik gürültü)
-        if (Math.hypot(x - last.x, y - last.y) < 1.2) return;
-        draft.points.push(pressureSim.sample(x, y, (e as { force?: number }).force));
-        setLiveStroke({ ...draft, points: [...draft.points] });
-      })
-      .onFinalize(() => {
-        const draft = draftStroke.current;
-        draftStroke.current = null;
-        if (!draft || draft.points.length === 0) {
-          setLiveStroke(null);
-          return;
-        }
-        draft.points = smoothPoints(draft.points);
-        commitStroke(draft);
-      });
-  }, [commitStroke, pressureSim, setLiveStroke]);
-
-  // ——— Seçme / taşıma jesti ———
-  const selectGesture = useMemo(
+  // ——— Pan: çizim (draw/erase) veya taşıma (select) ———
+  // onStart = jest gerçekten hareketle aktifleştiğinde çalışır;
+  // böylece tek dokunuşlar yanlışlıkla darbe başlatmaz.
+  const panGesture = useMemo(
     () =>
       Gesture.Pan()
         .minDistance(2)
         .maxPointers(1)
-        .onBegin((e) => {
-          const state = useEditor.getState();
-          if (state.tool !== 'select') return;
-          const view = state.canvasView;
-          const { x, y } = toDocPoint(view, e.x, e.y);
+        .onStart((e) => {
+          try {
+            const state = useEditor.getState();
+            const view = state.canvasView;
+            const { x, y } = toDocPoint(view, e.x, e.y);
 
-          const hit = hitTest(state.doc.layers, x, y);
-          state.selectLayer(hit);
-          if (hit) {
-            const layer = state.doc.layers.find((l) => l.id === hit);
-            if (layer) {
-              beginTransformHistory();
-              dragStart.current = {
-                x,
-                y,
-                tx: layer.transform.x,
-                ty: layer.transform.y,
+            if (state.tool === 'draw' || state.tool === 'erase') {
+              pressureSim.reset();
+              const p = pressureSim.sample(x, y, (e as { force?: number }).force);
+              draftStroke.current = {
+                id: nextId('stroke'),
+                points: [p],
+                color: state.brush.color,
+                size: state.brush.size,
+                opacity: state.brush.opacity,
+                erase: state.tool === 'erase',
               };
+              setLiveStroke({ ...draftStroke.current });
+            } else if (state.tool === 'select') {
+              const hit = hitTest(state.doc.layers, x, y);
+              state.selectLayer(hit);
+              if (hit) {
+                const layer = state.doc.layers.find((l) => l.id === hit);
+                if (layer) {
+                  beginTransformHistory();
+                  dragStart.current = {
+                    x,
+                    y,
+                    tx: layer.transform.x,
+                    ty: layer.transform.y,
+                  };
+                }
+              }
             }
+          } catch (err) {
+            console.warn('[jest:pan:start]', err);
           }
         })
         .onUpdate((e) => {
-          const state = useEditor.getState();
-          const start = dragStart.current;
-          if (!start || !state.doc.selectedLayerId) return;
-          const view = state.canvasView;
-          const { x, y } = toDocPoint(view, e.x, e.y);
-          updateTransform(state.doc.selectedLayerId, {
-            x: start.tx + (x - start.x),
-            y: start.ty + (y - start.y),
-          });
+          try {
+            const view = useEditor.getState().canvasView;
+            const { x, y } = toDocPoint(view, e.x, e.y);
+            const draft = draftStroke.current;
+
+            if (draft) {
+              const last = draft.points[draft.points.length - 1];
+              // Çok yakın noktaları atla (dokunmatik gürültü)
+              if (Math.hypot(x - last.x, y - last.y) < 1.2) return;
+              draft.points.push(pressureSim.sample(x, y, (e as { force?: number }).force));
+              setLiveStroke({ ...draft, points: [...draft.points] });
+              return;
+            }
+
+            const start = dragStart.current;
+            if (start) {
+              const state = useEditor.getState();
+              if (!state.doc.selectedLayerId) return;
+              updateTransform(state.doc.selectedLayerId, {
+                x: start.tx + (x - start.x),
+                y: start.ty + (y - start.y),
+              });
+            }
+          } catch (err) {
+            console.warn('[jest:pan:update]', err);
+          }
         })
-        .onFinalize(endTransformHistory),
-    [beginTransformHistory, endTransformHistory, updateTransform],
+        .onFinalize(() => {
+          try {
+            const draft = draftStroke.current;
+            draftStroke.current = null;
+            if (draft) {
+              if (draft.points.length === 0) {
+                setLiveStroke(null);
+              } else {
+                draft.points = smoothPoints(draft.points);
+                commitStroke(draft);
+              }
+            }
+          } catch (err) {
+            console.warn('[jest:pan:finalize]', err);
+          }
+          endTransformHistory();
+        }),
+    [beginTransformHistory, endTransformHistory, commitStroke, pressureSim, setLiveStroke, updateTransform],
   );
 
   // ——— Pinch: ölçek ———
@@ -219,20 +222,28 @@ export function EditorCanvas() {
     () =>
       Gesture.Pinch()
         .onBegin(() => {
-          const state = useEditor.getState();
-          if (state.tool !== 'select' || !state.doc.selectedLayerId) return;
-          const layer = state.doc.layers.find((l) => l.id === state.doc.selectedLayerId);
-          if (!layer) return;
-          beginTransformHistory();
-          pinchStart.current = { scale: layer.transform.scale };
+          try {
+            const state = useEditor.getState();
+            if (state.tool !== 'select' || !state.doc.selectedLayerId) return;
+            const layer = state.doc.layers.find((l) => l.id === state.doc.selectedLayerId);
+            if (!layer) return;
+            beginTransformHistory();
+            pinchStart.current = { scale: layer.transform.scale };
+          } catch (err) {
+            console.warn('[jest:pinch:begin]', err);
+          }
         })
         .onUpdate((e) => {
-          const state = useEditor.getState();
-          const start = pinchStart.current;
-          if (!start || !state.doc.selectedLayerId) return;
-          updateTransform(state.doc.selectedLayerId, {
-            scale: Math.max(0.05, Math.min(20, start.scale * e.scale)),
-          });
+          try {
+            const start = pinchStart.current;
+            const state = useEditor.getState();
+            if (!start || !state.doc.selectedLayerId) return;
+            updateTransform(state.doc.selectedLayerId, {
+              scale: Math.max(0.05, Math.min(20, start.scale * e.scale)),
+            });
+          } catch (err) {
+            console.warn('[jest:pinch:update]', err);
+          }
         })
         .onFinalize(endTransformHistory),
     [beginTransformHistory, endTransformHistory, updateTransform],
@@ -243,61 +254,79 @@ export function EditorCanvas() {
     () =>
       Gesture.Rotation()
         .onBegin(() => {
-          const state = useEditor.getState();
-          if (state.tool !== 'select' || !state.doc.selectedLayerId) return;
-          const layer = state.doc.layers.find((l) => l.id === state.doc.selectedLayerId);
-          if (!layer) return;
-          beginTransformHistory();
-          rotateStart.current = layer.transform.rotation;
+          try {
+            const state = useEditor.getState();
+            if (state.tool !== 'select' || !state.doc.selectedLayerId) return;
+            const layer = state.doc.layers.find((l) => l.id === state.doc.selectedLayerId);
+            if (!layer) return;
+            beginTransformHistory();
+            rotateStart.current = layer.transform.rotation;
+          } catch (err) {
+            console.warn('[jest:rotate:begin]', err);
+          }
         })
         .onUpdate((e) => {
-          const state = useEditor.getState();
-          if (rotateStart.current === null || !state.doc.selectedLayerId) return;
-          updateTransform(state.doc.selectedLayerId, {
-            rotation: rotateStart.current + e.rotation,
-          });
+          try {
+            const state = useEditor.getState();
+            if (rotateStart.current === null || !state.doc.selectedLayerId) return;
+            updateTransform(state.doc.selectedLayerId, {
+              rotation: rotateStart.current + e.rotation,
+            });
+          } catch (err) {
+            console.warn('[jest:rotate:update]', err);
+          }
         })
         .onFinalize(endTransformHistory),
     [beginTransformHistory, endTransformHistory, updateTransform],
   );
 
-  // ——— Tek dokunuş: seçim / renk seçimi ———
+  // ——— Tek dokunuş: nokta çiz / seçim / renk seçimi ———
   const tapGesture = useMemo(
     () =>
       Gesture.Tap()
         .maxDuration(250)
-        .onEnd((e) => {
-          const state = useEditor.getState();
-          const view = state.canvasView;
-          const { x, y } = toDocPoint(view, e.x, e.y);
+        .onEnd((e, success) => {
+          if (!success) return;
+          try {
+            const state = useEditor.getState();
+            const view = state.canvasView;
+            const { x, y } = toDocPoint(view, e.x, e.y);
 
-          if (state.colorPickMode) {
-            // Arka plan kaldırma için renk örnekleme
-            const layer =
-              state.doc.layers.find((l) => l.id === state.doc.selectedLayerId) ??
-              state.doc.layers.find((l) => l.type === 'image');
-            // Renk seçimi BackgroundPanel'den gelen preview üzerinden yapılır;
-            // burada yalnızca seçimi bırak
-            state.setColorPickMode(false);
-            void layer;
-            return;
-          }
+            if (state.colorPickMode) {
+              // Renk seçimi BackgroundPanel'den gelen preview üzerinden yapılır;
+              // burada yalnızca seçimi bırak
+              state.setColorPickMode(false);
+              return;
+            }
 
-          if (state.tool === 'select') {
-            state.selectLayer(hitTest(state.doc.layers, x, y));
+            if (state.tool === 'draw' || state.tool === 'erase') {
+              // Tek dokunuş = nokta darbesi
+              pressureSim.reset();
+              const p = pressureSim.sample(x, y, (e as { force?: number }).force);
+              commitStroke({
+                id: nextId('stroke'),
+                points: [p],
+                color: state.brush.color,
+                size: state.brush.size,
+                opacity: state.brush.opacity,
+                erase: state.tool === 'erase',
+              });
+              return;
+            }
+
+            if (state.tool === 'select') {
+              state.selectLayer(hitTest(state.doc.layers, x, y));
+            }
+          } catch (err) {
+            console.warn('[jest:tap]', err);
           }
         }),
-    [],
+    [commitStroke, pressureSim],
   );
 
   const composed = useMemo(
-    () =>
-      Gesture.Race(
-        drawGesture,
-        Gesture.Simultaneous(selectGesture, pinchGesture, rotationGesture),
-        tapGesture,
-      ),
-    [drawGesture, selectGesture, pinchGesture, rotationGesture, tapGesture],
+    () => Gesture.Simultaneous(panGesture, pinchGesture, rotationGesture, tapGesture),
+    [panGesture, pinchGesture, rotationGesture, tapGesture],
   );
 
   const fitTransform = useMemo(
