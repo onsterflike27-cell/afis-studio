@@ -1,0 +1,62 @@
+{
+  "expo": {
+    "name": "Afiş Stüdyosu",
+    "slug": "afis-studio",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "scheme": "afisstudio",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#12101E"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.afisstudio.app"
+    },
+    "android": {
+      "package": "com.afisstudio.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#12101E",
+        "foregroundImage": "./assets/icon.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./node_modules/@expo-google-fonts/playfair-display/400Regular/PlayfairDisplay_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/playfair-display/700Bold/PlayfairDisplay_700Bold.ttf",
+            "./node_modules/@expo-google-fonts/playfair-display/900Black/PlayfairDisplay_900Black.ttf",
+            "./node_modules/@expo-google-fonts/montserrat/400Regular/Montserrat_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/montserrat/600SemiBold/Montserrat_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/montserrat/800ExtraBold/Montserrat_800ExtraBold.ttf"
+          ]
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Afişlerinize fotoğraf eklemek için galeri erişimi gerekiyor.",
+          "cameraPermission": "Afişlerinize fotoğraf çekmek için kamera erişimi gerekiyor."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Afişlerinizi galeriye kaydetmek için izin gerekiyor.",
+          "savePhotosPermission": "Afişlerinizi galeriye kaydetmek için izin gerekiyor.",
+          "isAccessMediaLocationEnabled": true
+        }
+      ]
+    ]
+  }
+}
